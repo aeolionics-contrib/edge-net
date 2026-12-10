@@ -190,6 +190,19 @@ impl<'d> UdpSocket<'d> {
     }
 }
 
+/// Takes the next datagram and copies it into `buffer`: `Truncated` if it
+/// doesn't fit, the datagram dropped.
+async fn receive(
+    socket: &embassy_net::udp::UdpSocket<'_>,
+    buffer: &mut [u8],
+) -> Result<(usize, SocketAddr), UdpError> {
+    let (packet, meta) = socket.recv().await?;
+    let data = buffer.get_mut(..packet.len()).ok_or(UdpError::Truncated)?;
+    data.copy_from_slice(&packet);
+
+    Ok((packet.len(), to_net_socket(meta.remote_addr)))
+}
+
 impl Drop for UdpSocket<'_> {
     fn drop(&mut self) {
         self.socket.close();
@@ -202,16 +215,14 @@ impl ErrorType for UdpSocket<'_> {
 
 impl UdpReceive for UdpSocket<'_> {
     async fn receive(&mut self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
-        let (len, remote_endpoint) = self.socket.recv_from(buffer).await?;
-
-        Ok((len, to_net_socket(remote_endpoint.remote_addr)))
+        receive(&self.socket, buffer).await
     }
 }
 
 impl UdpSend for UdpSocket<'_> {
     async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
         self.socket
-            .send_to(
+            .send_slice(
                 data,
                 to_emb_socket(remote).ok_or(UdpError::UnsupportedProto)?,
             )
@@ -227,16 +238,14 @@ impl ErrorType for &UdpSocket<'_> {
 
 impl UdpReceive for &UdpSocket<'_> {
     async fn receive(&mut self, buffer: &mut [u8]) -> Result<(usize, SocketAddr), Self::Error> {
-        let (len, remote_endpoint) = self.socket.recv_from(buffer).await?;
-
-        Ok((len, to_net_socket(remote_endpoint.remote_addr)))
+        receive(&self.socket, buffer).await
     }
 }
 
 impl UdpSend for &UdpSocket<'_> {
     async fn send(&mut self, remote: SocketAddr, data: &[u8]) -> Result<(), Self::Error> {
         self.socket
-            .send_to(
+            .send_slice(
                 data,
                 to_emb_socket(remote).ok_or(UdpError::UnsupportedProto)?,
             )
@@ -377,6 +386,8 @@ impl Readable for UdpSocket<'_> {
 pub enum UdpError {
     /// An error occurred while receiving data.
     Recv(RecvError),
+    /// A datagram was larger than the buffer it was received into.
+    Truncated,
     /// An error occurred while sending data.
     Send(SendError),
     /// An error occurred while binding the socket.
@@ -419,6 +430,7 @@ impl Display for UdpError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             UdpError::Recv(e) => write!(f, "UDP receive error: {:?}", e),
+            UdpError::Truncated => write!(f, "UDP datagram larger than the buffer"),
             UdpError::Send(e) => write!(f, "UDP send error: {:?}", e),
             UdpError::Bind(e) => write!(f, "UDP bind error: {:?}", e),
             UdpError::MulticastGroupTableFull => {
@@ -452,6 +464,7 @@ impl embedded_io_async::Error for UdpError {
     fn kind(&self) -> ErrorKind {
         match self {
             UdpError::Recv(_) => ErrorKind::Other,
+            UdpError::Truncated => ErrorKind::Other,
             UdpError::Send(_) => ErrorKind::Other,
             UdpError::Bind(_) => ErrorKind::Other,
             UdpError::MulticastGroupTableFull => ErrorKind::Other,

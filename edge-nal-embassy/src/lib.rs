@@ -180,7 +180,7 @@ pub(crate) fn to_emb_addr(addr: IpAddr) -> Option<IpAddress> {
 #[cfg(test)]
 pub(crate) mod test {
     use embassy_net::driver::{
-        Capabilities, Driver, HardwareAddress, LinkState, NotSupported, PacketBuf,
+        Capabilities, Driver, DriverBuf, HardwareAddress, LinkState, NotSupported, RxWanted,
     };
     use embassy_net::{Runner, Stack, StackStorage, StaticPool};
 
@@ -237,13 +237,13 @@ pub(crate) mod test {
             Ok(())
         }
 
-        fn rx_wanted(&mut self) -> usize {
-            0
+        fn rx_wanted(&mut self) -> RxWanted {
+            RxWanted::default()
         }
 
-        fn rx_give(&mut self, _buf: PacketBuf) {}
+        fn rx_give(&mut self, _buf: DriverBuf) {}
 
-        fn receive(&mut self) -> Option<PacketBuf> {
+        fn receive(&mut self) -> Option<DriverBuf> {
             None
         }
 
@@ -251,7 +251,7 @@ pub(crate) mod test {
             false
         }
 
-        fn transmit(&mut self, buf: PacketBuf) -> Result<(), PacketBuf> {
+        fn transmit(&mut self, buf: DriverBuf) -> Result<(), DriverBuf> {
             Err(buf)
         }
     }
@@ -263,7 +263,7 @@ pub(crate) mod test {
         use std::boxed::Box;
 
         let storage = Box::leak(Box::new(StackStorage::new()));
-        let pool: &'static StaticPool<1514, 4> = Box::leak(Box::new(StaticPool::new()));
+        let pool: &'static mut StaticPool<1514, 4> = Box::leak(Box::new(StaticPool::new()));
         let (stack, runner) = Stack::new(storage, pool, 0);
         let iface = stack
             .add_iface_borrowed(Box::leak(Box::new(DummyDriver)))
